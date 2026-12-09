@@ -1,0 +1,8 @@
+anua_live:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('LIVE_DUCKDB') }}"
+      schema: output
+      threads: 2

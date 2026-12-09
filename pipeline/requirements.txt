@@ -1,0 +1,4 @@
+duckdb==1.5.6
+dbt-core==1.12.8
+dbt-duckdb==1.11.1
+vaderSentiment==3.3.2
