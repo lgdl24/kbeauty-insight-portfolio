@@ -1,0 +1,10 @@
+version: 2
+sources:
+  - name: public
+    schema: input
+    tables:
+      - name: wiki
+      - name: catalog
+      - name: prices
+      - name: product_html
+      - name: ownstore
