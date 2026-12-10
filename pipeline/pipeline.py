@@ -188,6 +188,15 @@ def briefing_step(state):
         atomic(state/'briefing'/'health.json',{'checked_at':now(),'status':'ERROR','error':(type(exc).__name__+' '+str(exc))[:200]})
 
 
+def strategy_step(path):
+    """Open market signals (Wikimedia, GDELT). Failures keep the last good rows and are marked FAILED."""
+    try:
+        from strategy_market import refresh
+        print(json.dumps({'strategy':refresh(path)['status']}))
+    except Exception as exc:
+        print(json.dumps({'strategy':'ERROR','error':type(exc).__name__}))
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('operation',choices=['collect','build','run'])
@@ -208,10 +217,13 @@ def main():
             published=build(args.state,args.run_id,refs)
         finally:
             if args.operation=='run':
-                if os.environ.get('OWN_REVIEWS','off')=='on':
+                if os.environ.get('OWN_REVIEWS','on')!='off':
                     own_reviews_step(args.state/'reviews')
-                youtube_step(args.state/'youtube')
+                # YouTube stays off until the API policy and derived-metric use are confirmed.
+                if os.environ.get('KBEAUTY_YOUTUBE_APPROVED')=='1':
+                    youtube_step(args.state/'youtube')
                 briefing_step(args.state)
+                strategy_step(args.state/'strategy-live.json')
         if not published:
             raise SystemExit(2)
         print(json.dumps({'status':'PUBLISHED','run':args.run_id}))

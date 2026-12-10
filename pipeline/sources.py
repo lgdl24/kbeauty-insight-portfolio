@@ -10,21 +10,19 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, quote
 from urllib.request import Request, urlopen
 
-BRANDS = ('Milk Touch', 'Anua', 'Medicube', 'Torriden')
+BRANDS = ('Sungboon Editor', 'Anua', 'Medicube', 'Torriden')
 # Headline ingredients of Sungboon Editor, the brand this project analyses for Olive International, as English
-# Wikipedia articles, and the Sungboon Editor lines that carry them (names from public product listings and
-# YouTube titles, checked 2026-12-09). Sungboon Editor has no store we may read daily (see DECISIONS.md), so
-# these are names, not store products.
+# Wikipedia articles, and the monitored sungboon.com products that carry them (STORES['sungboon'], 2026-12-10).
 TOPICS = {
     'Tomato': '토마토(그린토마토)', 'Peptide': '펩타이드', 'Collagen': '콜라겐',
     'Nicotinamide_mononucleotide': 'NMN', 'Epidermal_growth_factor': 'EGF',
 }
 TOPIC_PRODUCTS = {
-    'Tomato': ['그린토마토 모공 앰플', '그린토마토 NMN 패드'],
-    'Peptide': ['실크 펩타이드 리프팅 앰플', '시어 콜라겐 펩타이드 아이크림'],
-    'Collagen': ['딥 콜라겐 마스크', '시어 콜라겐 펩타이드 아이크림'],
-    'Nicotinamide_mononucleotide': ['그린토마토 NMN 패드'],
-    'Epidermal_growth_factor': ['실크 펩타이드 EGF 볼륨 앰플'],
+    'Tomato': ['그린토마토 NMN 포어 리프팅 앰플', '그린토마토 NMN 포어 리프팅 크림', '그린토마토 NMN 포어 하이드로 수딩 토너'],
+    'Peptide': ['실크 펩타이드 EGF 하트핏 볼륨 리프팅 앰플'],
+    'Collagen': ['딥 콜라겐 파워부스팅 마스크', '딥 콜라겐 레티날 파워 부스팅 크림', '딥 콜라겐 베리어 세럼 미스트'],
+    'Nicotinamide_mononucleotide': ['그린토마토 NMN 포어 리프팅 앰플', '그린토마토 NMN 포어 리프팅 크림'],
+    'Epidermal_growth_factor': ['실크 펩타이드 EGF 하트핏 볼륨 리프팅 앰플'],
 }
 # Barcodes kept only for the Open Prices coverage check. Korean cosmetics are rarely recorded there.
 FOCUS = {
@@ -39,11 +37,26 @@ BEAUTY = 'https://world.openbeautyfacts.org/cgi/search.pl'
 PRICES = 'https://prices.openfoodfacts.org/api/v1/prices'
 # Brand official stores whose terms of use (checked 2026-12-09) have no clause against reading public
 # product pages, and whose robots.txt allows product pages. Only public price, stock and aggregate
-# rating are read. role 'own' is the brand this project monitors for Olive International (Milk Touch);
+# rating are read. role 'own' is the brand this project monitors for Olive International (Sungboon Editor);
 # the others are competitors with products of the same kind.
 # Not collected: sungbooneditor.com (Shopify terms section 12(i) forbid spidering, crawling and scraping),
 # anua.com and medicube.us (terms forbid bots), Olive Young (robots disallow, terms need consent).
 STORES = {
+    # Sungboon Editor Korean store (Cafe24). robots.txt allows product pages; terms (checked 2026-12-10) have no
+    # clause against reading public pages. Products chosen to match the competitors' kinds plus the collagen mask line.
+    'sungboon': dict(platform='cafe24', base='https://sungboon.com', label='성분에디터', role='own', kinds={
+        '1772': '세럼·앰플', '1774': '세럼·앰플', '2132': '세럼·앰플', '1895': '세럼·앰플', '1801': '크림', '2134': '크림',
+        '1820': '크림', '1773': '토너·미스트', '1833': '토너·미스트', '449': '마스크'}, products={
+        '1772': '그린토마토 NMN 포어 리프팅 앰플', '1774': '실크 펩타이드 EGF 하트핏 볼륨 리프팅 앰플',
+        '2132': '핑크 PDRN 비타민 글로우 부스팅 앰플', '1895': '레드어성초 바하 리노 트러블 진정 앰플',
+        '1801': '그린토마토 NMN 포어 리프팅 크림', '2134': '핑크 PDRN 비타민 글로우 부스팅 크림',
+        '1820': '딥 콜라겐 레티날 파워 부스팅 크림', '1773': '그린토마토 NMN 포어 하이드로 수딩 토너',
+        '1833': '딥 콜라겐 베리어 세럼 미스트', '449': '딥 콜라겐 파워부스팅 마스크'}),
+}
+OWN_STORE = 'sungboon'  # the analysed brand's own store
+# Milk Touch (same group) was the daily own-store case until 2026-12-10, while no Sungboon Editor store was known.
+# Its history stays in state/ and evidence/; it is no longer collected daily.
+LEGACY_STORES = {
     'milktouch': dict(platform='cafe24', base='https://milktouch.co.kr', label='밀크터치', role='own', kinds={
         '1331': '세럼·앰플', '1343': '크림', '1357': '크림', '1341': '토너·미스트', '1376': '베이스', '1378': '베이스',
         '1380': '립', '1277': '립'}, products={
@@ -51,6 +64,8 @@ STORES = {
         '1357': '서양송악 그린 히알루론 올데이 보습 진정 크림', '1341': '산삼 골드 PDRN 듀얼 토너 미스트',
         '1376': '바쿠치올 포어 블러 프라이머', '1378': '글루타치온 오로라 일루미네이팅 프라이머',
         '1380': '실버 베일 티슈 오프 립 타투', '1277': '블랙 필 오프 립 타투'}),
+}
+STORES.update({
     'anua': dict(platform='cafe24', base='https://anua.kr', label='아누아', role='competitor', kinds={
         '359': '세럼·앰플', '514': '세럼·앰플', '402': '크림', '466': '토너·미스트'}, products={
         '359': 'PDRN 히알루론산 캡슐 100 세럼 30ml', '514': '어성초 트러블 세럼 한정기획',
@@ -60,7 +75,7 @@ STORES = {
         '1717': 'PDRN 핑크 펩타이드 앰플', '1896': 'PDRN 히알루로닉 수분크림', '1849': 'PDRN 핑크 시카 수딩 토너'}),
     'torriden': dict(platform='godomall', base='https://torriden.com', label='토리든', role='competitor', kinds={
         '2268': '세럼·앰플'}, products={'2268': '다이브인 저분자 히알루론산 세럼 50ml'}),
-}
+})
 
 
 def now():
@@ -237,7 +252,11 @@ def cafe24(html, no):
         struck = re.search(r'<strike>\s*([\d,]+)\s*원', custom.group(1))
         if struck and int(struck.group(1).replace(',', '')) > regular:
             regular = int(struck.group(1).replace(',', ''))
-    known = custom is not None or regular != sale
+    # sungboon.com shows the list price only in its product header: <p class="od_custom"><span class="custom" id="price37000">.
+    od = re.search(r'<p class="od_custom">\s*<span class="custom" id="price(\d+)">([\d,]+)\s*원', html)
+    if od is not None and od.group(1) == od.group(2).replace(',', '') and int(od.group(1)) >= sale:
+        regular = max(regular, int(od.group(1)))
+    known = custom is not None or od is not None or regular != sale
     return dict(name=str(node.get('name') or '')[:250], price=regular, sale_price=sale, list_price_known=known,
                 in_stock=any(str(o['availability']).endswith('InStock') for o in offers),
                 rating=float(rating['ratingValue']) if rating.get('ratingValue') is not None else None,

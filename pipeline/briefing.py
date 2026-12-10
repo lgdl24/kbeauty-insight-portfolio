@@ -24,7 +24,7 @@ from pathlib import Path
 
 import review_agent
 from own_reviews import ARTICLE, default_provider, jsonl, provider_ready, write_json
-from sources import STORES, TOPIC_PRODUCTS, TOPICS, now
+from sources import OWN_STORE, STORES, TOPIC_PRODUCTS, TOPICS, now
 
 HERE = Path(__file__).resolve().parent
 RULES = {
@@ -193,7 +193,7 @@ def ingredient_interest(release, week):
 
 def own_review_cards(reviews, analysis, week, base):
     """Pace of new reviews by posting date, and negative topics in the last 30 days. Links only."""
-    names = STORES['milktouch']['products']
+    names = STORES[OWN_STORE]['products']
     pace, cards = RULES['review_pace'], []
     days = lambda r: (base - day_of(r['day'])).days
     by_product = defaultdict(list)
@@ -205,9 +205,9 @@ def own_review_cards(reviews, analysis, week, base):
         prior = sum(pace['days'] <= days(r) < pace['days'] + pace['base_days'] for r in items)
         weekly = r1(prior / (pace['base_days'] / pace['days']))
         if (last >= pace['min_new'] and last >= pace['ratio'] * weekly) or (weekly >= pace['quiet'] and last == 0):
-            cards.append(card(week, 'review_pace', 'milktouch-' + no, dict(product=names[no], new_reviews_last_7_days=last,
+            cards.append(card(week, 'review_pace', OWN_STORE + '-' + no, dict(product=names[no], new_reviews_last_7_days=last,
                               weekly_average_prior_28_days=weekly, window_days=7, base_days=28),
-                              [dict(label='상품별 리뷰 목록', url=STORES['milktouch']['base'] + '/board/product/list.html?board_no=4&link_product_no=' + no)], 'own'))
+                              [dict(label='상품별 리뷰 목록', url=STORES[OWN_STORE]['base'] + '/board/product/list.html?board_no=4&link_product_no=' + no)], 'own'))
     rule = RULES['complaint']
     window = [r for r in reviews.values() if 0 <= days(r) < rule['days'] and analysis.get(r['id'], {}).get('status') == 'OK']
     tone = defaultdict(lambda: defaultdict(list))
@@ -218,7 +218,7 @@ def own_review_cards(reviews, analysis, week, base):
         neg = by_tone.get('부정', [])
         if len(neg) >= rule['min_negative']:
             stars = [r['rating'] for r in neg if r.get('rating') is not None]
-            cards.append(card(week, 'complaint', 'milktouch-%s-%s' % (no, topic), dict(
+            cards.append(card(week, 'complaint', '%s-%s-%s' % (OWN_STORE, no, topic), dict(
                 product=names.get(no) or neg[0].get('product_name', no), topic=review_agent.TOPICS[topic],
                 negative_mentions=len(neg), positive_mentions=len(by_tone.get('긍정', [])),
                 reviews_in_window=sum(r['product_no'] == no for r in window),

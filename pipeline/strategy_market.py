@@ -2,7 +2,7 @@
 
 US/KR are the primary markets based on 2025 company-supplied brand sales mix
 reported in May 2026. Source-country news != customers, demand or sales.
-Store observations are private, optional, separate from open public signals.
+The brand's own store (sungboon.com) is read daily by the main collector (sources.py), not here.
 """
 import argparse
 import json
@@ -14,8 +14,6 @@ from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
-from urllib.robotparser import RobotFileParser
-from zoneinfo import ZoneInfo
 import os
 
 UA = "KBeautyInsightPortfolio/2.0 (+https://github.com/lgdl24/kbeauty-insight-portfolio)"
@@ -24,16 +22,10 @@ MARKETS = {
     "KR": ("한국", "KS", "핵심·기반 시장", ["성분에디터 공식몰", "올리브영"]),
     "GB": ("영국", "UK", "성장 후보", ["TikTok Shop UK", "Pure Seoul", "Superdrug"]),
 }
-PRODUCTS = {
-    "449": ("딥 콜라겐 파워부스팅 마스크", "콜라겐"),
-    "170": ("그린토마토 포어 리프팅 앰플 플러스", "그린토마토"),
-    "360": ("실크 펩타이드 인텐시브 리프팅 앰플", "펩타이드"),
-}
 WIKI = {"Collagen":"콜라겐", "Tomato":"토마토", "Peptide":"펩타이드",
         "Nicotinamide_mononucleotide":"NMN","Epidermal_growth_factor":"EGF"}
 GD = "https://api.gdeltproject.org/api/v2/doc/doc"
 WP = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/"
-OFFICIAL = "https://sungboon.com"
 
 def now(): return datetime.now(timezone.utc).isoformat()
 def atomic(path, data):
@@ -46,7 +38,7 @@ def load(path, default):
     try: return json.loads(Path(path).read_text())
     except FileNotFoundError: return default
 def request(url, accept="application/json"):
-    with urlopen(Request(url,headers={"User-Agent":UA,"Accept":accept}),timeout=18) as r:
+    with urlopen(Request(url,headers={"User-Agent":UA,"Accept":accept}),timeout=40) as r:
         # Never follow a store redirect into a different origin/private path.
         if urlparse(r.geturl()).hostname != urlparse(url).hostname:
             raise ValueError("unexpected redirect")
@@ -72,11 +64,19 @@ def wiki_rows(topic, start, end, fetch=fetch_json):
         out[day]={"day":day.isoformat(),"value":r["views"]}
     if not out: raise ValueError("empty response")
     return sorted(out.values(),key=lambda x:x["day"])
+class NoMatches(Exception):
+    """GDELT answered and found no article for the query."""
+
+
 def news_rows(country, start,end,fetch=fetch_json):
     query='("Sungboon Editor" OR "Sungbooneditor") sourcecountry:'+country
     u=GD+"?"+urlencode({"query":query,"mode":"TimelineVolRaw","format":"json",
        "startdatetime":start.strftime("%Y%m%d")+"000000","enddatetime":end.strftime("%Y%m%d")+"235959"})
     d=fetch(u)
+    if not isinstance(d,dict): raise ValueError("unexpected GDELT response")
+    # A valid answer with no timeline means no matching articles: that is a result, not a failure,
+    # and it is not turned into zero counts either.
+    if not d.get("timeline") or all(not s.get("data") for s in d["timeline"]): raise NoMatches()
     # Do not use the total-news denominator (norm) or other series as brand counts.
     series=[s for s in d.get("timeline",[]) if "article" in s.get("series","").lower() and "norm" not in s.get("series","").lower()]
     if len(series)!=1: raise ValueError("unexpected GDELT raw series")
@@ -96,55 +96,38 @@ def refresh(path, fetch=fetch_json, pause=time.sleep, today=None):
     data={"origin":"OPEN_STRATEGY_SIGNALS","scope":"SUNGBOON_EDITOR","checked_at":now(),"series":{}}
     tasks=[("wiki/"+t, "WIKIMEDIA", t, lambda t=t:wiki_rows(t,start,end,fetch)) for t in WIKI]
     tasks += [("news/"+k,"GDELT",k,lambda c=c:news_rows(c,start,end,fetch)) for k,(_,c,_,_) in MARKETS.items()]
+    throttled=False
     for i,(key,provider,target,fn) in enumerate(tasks):
         prev=old.get("series",{}).get(key,{})
+        keep=dict(provider=provider,target=target,checked_at=now(),last_success_at=prev.get("last_success_at"),rows=prev.get("rows",[]),week=None)
+        if provider=="GDELT" and throttled:
+            # GDELT asked us to slow down: send nothing more to it in this run.
+            data["series"][key]=dict(keep,status="SKIPPED",error="GDELT 429 earlier in this run")
+            continue
         try:
             incoming=fn()
             merged={r["day"]:r for r in prev.get("rows",[])}
             merged.update({r["day"]:r for r in incoming})
             rows=sorted(merged.values(),key=lambda x:x["day"])[-90:]
-            complete=len(incoming)==30
-            observed_complete=complete
-            data["series"][key]=dict(provider=provider,target=target,status="OK" if complete and observed_complete else "PARTIAL",checked_at=now(),last_success_at=now(),rows=rows,week=week_stats(rows,end) if complete else None)
+            # The newest day can lag (Wikimedia publishes a day's counts some hours later): compare the latest
+            # two complete weeks that end on the newest observed day, and call it current if that day is at most one behind.
+            last=date.fromisoformat(incoming[-1]["day"])
+            week=week_stats(rows,last)
+            data["series"][key]=dict(provider=provider,target=target,status="OK" if week and (end-last).days<=1 else "PARTIAL",checked_at=now(),last_success_at=now(),through=last.isoformat(),rows=rows,week=week)
+        except NoMatches:
+            data["series"][key]=dict(keep,status="NO_MATCHES",last_success_at=now())
         except Exception as exc:
-            data["series"][key]=dict(provider=provider,target=target,status="FAILED",checked_at=now(),last_success_at=prev.get("last_success_at"),
-                rows=prev.get("rows",[]),week=None,error=("HTTP "+str(exc.code)) if isinstance(exc,HTTPError) else type(exc).__name__)
+            code=exc.code if isinstance(exc,HTTPError) else None
+            throttled=throttled or (provider=="GDELT" and code==429)
+            data["series"][key]=dict(keep,status="RATE_LIMITED" if code==429 else "FAILED",
+                error=("HTTP "+str(code)) if code else type(exc).__name__)
         if i<len(tasks)-1: pause(6 if provider=="GDELT" else 1)
-    data["status"]="OK" if all(v["status"]=="OK" for v in data["series"].values()) else "PARTIAL" if any(v["status"] in ("OK","PARTIAL") for v in data["series"].values()) else "ALL_FAILED"
-    atomic(path,data)
-    return data
-
-def approved_store_snapshot(path, get=request, pause=time.sleep, permitted=False):
-    """Private store monitor. Explicit approval required; no review text or names.
-    Stop on blocked paths, throttling, changed markup, absent fields. No bypass.
-    """
-    if not permitted: raise PermissionError("Review source and reuse permission first; use explicit local approval.")
-    from sources import cafe24
-    robots=RobotFileParser(); robots.set_url(OFFICIAL+"/robots.txt")
-    robots.parse(get(OFFICIAL+"/robots.txt","text/plain").splitlines())
-    old=load(path,{"observations":[]})
-    rows={(r["day"],r["product_no"]):r for r in old.get("observations",[])}
-    health=[]; stamp=now(); day=datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat()
-    for no,(name,line) in PRODUCTS.items():
-        u=OFFICIAL+"/product/detail.html?product_no="+no
-        try:
-            if not robots.can_fetch(UA,u): raise PermissionError("robots disallows")
-            v=cafe24(get(u,"text/html"),no)
-            if not 0<v["sale_price"]<=v["price"]<10000000 or v["rating"] is not None and not 0<=v["rating"]<=5 or v["review_count"] is not None and v["review_count"]<0: raise ValueError("value range")
-            row={"day":day,"product_no":no,"product":name,"line":line,"market":"KR","currency":"KRW","source":u,"observed_at":stamp,
-                 **{k:v[k] for k in ("sale_price","list_price_known","in_stock","rating","review_count")}}
-            row["price"]=v["price"] if v["list_price_known"] else None
-            rows[(day,no)]=row;health.append({"product_no":no,"status":"OK"})
-        except Exception as exc:
-            health.append({"product_no":no,"status":"FAILED","error":type(exc).__name__})
-            if isinstance(exc,HTTPError) and exc.code in (401,403,429): break
-        pause(3)
-    data={"origin":"LOCAL_OFFICIAL_OBSERVATIONS","checked_at":stamp,"observations":list(rows.values()),"operations":health}
+    done=("OK","PARTIAL","NO_MATCHES")
+    data["status"]="OK" if all(v["status"] in ("OK","NO_MATCHES") for v in data["series"].values()) else "PARTIAL" if any(v["status"] in done for v in data["series"].values()) else "ALL_FAILED"
     atomic(path,data)
     return data
 
 if __name__=="__main__":
-    ap=argparse.ArgumentParser();ap.add_argument("path",type=Path);ap.add_argument("--approved-store",action="store_true")
-    args=ap.parse_args()
-    data=approved_store_snapshot(args.path,permitted=os.environ.get("KBEAUTY_OFFICIAL_SOURCE_APPROVED")=="1") if args.approved_store else refresh(args.path)
-    print(json.dumps({"origin":data["origin"],"status":data.get("status","LOCAL_ONLY")},ensure_ascii=False))
+    ap=argparse.ArgumentParser();ap.add_argument("path",type=Path)
+    data=refresh(ap.parse_args().path)
+    print(json.dumps({"origin":data["origin"],"status":data["status"]},ensure_ascii=False))

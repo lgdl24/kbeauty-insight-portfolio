@@ -1,7 +1,7 @@
-"""Milk Touch official store reviews: keep new reviews each refresh, analyse them with the adopted
+"""Sungboon Editor official store reviews (sungboon.com; Milk Touch until 2026-12-10): keep new reviews each refresh, analyse them with the adopted
 agent, publish counts only.
 
-What milktouch.co.kr allows (robots.txt and terms of use, checked 2026-12-09):
+What sungboon.com allows (robots.txt and terms of use, checked 2026-12-10; milktouch.co.kr had the same rules):
 - Allowed: the first page of the review board, the first page of each product's review list, and
   single review pages. Further list pages (`page=`) and category filters are disallowed, so a
   product with more than 15 reviews is covered from its newest 15 on, and history grows with each
@@ -27,13 +27,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import review_agent
-from sources import STORES, now, page
+from sources import OWN_STORE, STORES, now, page
 
 HERE = Path(__file__).resolve().parent
-STORE = STORES['milktouch']
+STORE = STORES[OWN_STORE]
 BOARD = STORE['base'] + '/board/review/4/'
 PRODUCT_LIST = STORE['base'] + '/board/product/list.html?board_no=4&link_product_no={}'
-ARTICLE = STORE['base'] + '/article/%EC%83%81%ED%92%88-%EC%82%AC%EC%9A%A9%ED%9B%84%EA%B8%B0/4/{}/'
+ARTICLE = STORE['base'] + '/article/review/4/{}/'
 NAVERPAY = re.compile(r'\(\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s*에 등록된 네이버 페이 구매평\s*\)')
 QUEUE_REASONS = {'rating_conflict': '별점과 반대 감성', 'ungrounded_quote': '원문에 없는 인용', 'failed': '분석 실패'}
 
@@ -116,8 +116,10 @@ def collect(state, fetch=page, products=None, max_new=150):
         for r in rows:
             seen.setdefault(r['id'], r)
         if key != 'board':
-            # The list number counts down from the product's total on the board.
-            lists[key.split(':')[1]] = dict(total=max([r['number'] or 0 for r in rows] or [0]), visible=len(rows))
+            # The list number counts down from the product's total on the board. sungboon.com's list has no
+            # number column, so there the total is unknown and nothing is removed for being unlisted.
+            numbers = [r['number'] for r in rows if r['number'] is not None]
+            lists[key.split(':')[1]] = dict(total=max(numbers) if numbers else (0 if not rows else None), visible=len(rows))
     new = sorted((r for r in seen.values() if r['id'] not in reviews), key=lambda r: int(r['id']))
     added = failed = 0
     for r in new[:max_new]:
@@ -134,7 +136,7 @@ def collect(state, fetch=page, products=None, max_new=150):
     # that is no longer listed is removed with its text and analysis.
     removed = []
     for no, info in lists.items():
-        if ops['product:' + no]['status'] == 'OK' and info['visible'] >= info['total']:
+        if ops['product:' + no]['status'] == 'OK' and info['total'] is not None and info['visible'] >= info['total']:
             listed = {i for i, r in seen.items() if r['product_no'] == no}
             removed += [i for i, r in reviews.items() if r['product_no'] == no and i not in listed]
     for i in removed:
@@ -237,7 +239,7 @@ def summarize(state, today=None):
     reasons = Counter(QUEUE_REASONS.get(f, f) for _, x in queue for f in x['flags'])
     monitored = [g for g in groups if g['monitored']]
     return dict(
-        origin='OWN_STORE_REVIEWS', generated_at=now(), source=BOARD, store='밀크터치 한국 공식몰 상품 사용후기 게시판',
+        origin='OWN_STORE_REVIEWS', generated_at=now(), source=BOARD, store='성분에디터 한국 공식몰 리뷰 게시판',
         kept=len(reviews), with_text=sum(1 for r in reviews.values() if r['text'].strip()), analysed=len(ok),
         waiting=sum(1 for i, r in reviews.items() if r['text'].strip() and i not in ok),
         channels=dict(Counter(r['channel'] for r in reviews.values())),
@@ -294,11 +296,11 @@ def main():
     ap.add_argument('--budget', type=float)
     ap.add_argument('--max-new', type=int, default=150)
     a = ap.parse_args()
+    if os.environ.get('KBEAUTY_ENABLE_LIVE') != '1':
+        ap.error('Live review collection requires an authorized source and KBEAUTY_ENABLE_LIVE=1.')
     if a.operation == 'summary':
         write_json(a.state / 'summary.json', summarize(a.state))
         return
-    if os.environ.get('KBEAUTY_ENABLE_LIVE') != '1':
-        ap.error('Live review collection requires an authorized source and KBEAUTY_ENABLE_LIVE=1.')
     run = refresh(a.state, a.provider, a.budget, a.max_new)
     c, s = run['collect'], run['analysis']
     print(json.dumps(dict(added=c['added'], removed=len(c['removed']), list_errors=c['list_errors'], failed=c['failed'],

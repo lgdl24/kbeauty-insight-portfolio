@@ -98,21 +98,23 @@ class OtherStores(unittest.TestCase):
         out=merge(old,[{'source':'ownstore','snapshot_day':'2026-12-09','requested_start':'2026-09-10','requested_end':'2026-12-08','items':[]}])
         self.assertEqual(out['ownstore'][0]['store'],'anua');self.assertNotIn('ownstore/359',out['operations'])
     def test_targets_removed_from_config_leave_the_release(self):
-        old={'ownstore':[{'day':'2026-12-08','store':'anua','product_no':'445'},{'day':'2026-12-08','store':'milktouch','product_no':'1343'}],
+        old={'ownstore':[{'day':'2026-12-08','store':'anua','product_no':'445'},{'day':'2026-12-08','store':'sungboon','product_no':'1820'}],
              'wiki':[{'topic':'Retinol','day':'2026-12-08','views':5},{'topic':'Collagen','day':'2026-12-08','views':5}],
              'operations':{'ownstore/anua:445':{'status':'OK'},'wiki/Retinol':{'status':'OK'},'wiki/Collagen':{'status':'OK'}}}
         out=merge(old,[])
-        self.assertEqual([(r['store'],r['product_no'],r['kind']) for r in out['ownstore']],[('milktouch','1343','크림')])
+        self.assertEqual([(r['store'],r['product_no'],r['kind']) for r in out['ownstore']],[('sungboon','1820','크림')])
         self.assertEqual([r['topic'] for r in out['wiki']],['Collagen'])
         self.assertEqual(set(out['operations']),{'wiki/Collagen'})
     def test_every_store_names_its_role_and_one_is_own(self):
         from sources import STORES
-        self.assertEqual([k for k,c in STORES.items() if c['role']=='own'],['milktouch'])
+        self.assertEqual([k for k,c in STORES.items() if c['role']=='own'],['sungboon'])
         for c in STORES.values(): self.assertEqual(set(c['kinds']),set(c['products']))
     def test_every_topic_points_at_monitored_own_products(self):
         from sources import STORES,TOPICS,TOPIC_PRODUCTS
         self.assertEqual(set(TOPICS),set(TOPIC_PRODUCTS))
         for names in TOPIC_PRODUCTS.values(): self.assertTrue(names and all(isinstance(n,str) and n for n in names))
+        own=set(STORES['sungboon']['products'].values())
+        for names in TOPIC_PRODUCTS.values(): self.assertTrue(set(names)<=own,names)
 
 
 class ReviewAgent(unittest.TestCase):
@@ -215,10 +217,10 @@ class ReviewAgent(unittest.TestCase):
 
 def _board(rows):
     """Test fixture shaped like the Cafe24 review list (not real reviews)."""
-    trs = ''.join('<tr class="xans-record-"><td> %d</td><td class="thumb left"><a href="/product/x/%s/"><img src="a.jpg"/>'
-                  '<span>[밀크터치] 테스트 상품 %s</span></a></td><td class="subject"><a href="/article/상품-사용후기/4/%s/">제목</a></td>'
+    trs = ''.join('<tr class="xans-record-">%s<td class="thumb left"><a href="/product/x/%s/"><img src="a.jpg"/>'
+                  '<span>[성분에디터] 테스트 상품 %s</span></a></td><td class="subject"><a href="/article/review/4/%s/">제목</a></td>'
                   '<td>네이****</td><td class="displaynone"><span class="txtNum">%s</span></td><td><img src="i.gif" alt="%d점"/></td></tr>'
-                  % (n, p, p, i, d, s) for i, n, p, d, s in rows)
+                  % ('' if n is None else '<td> %d</td>' % n, p, p, i, d, s) for i, n, p, d, s in rows)
     notice = '<tr><td>공지</td><td class="subject"><a href="/article/상품-사용후기/4/1/">안내</a></td></tr>'
     return '<div class="xans-board-listpackage-4"><table><tbody class="xans-element- xans-board xans-board-list-4 center">' + notice + trs + '</tbody></table></div>'
 
@@ -259,8 +261,8 @@ class OwnReviews(unittest.TestCase):
 
     def test_list_rows_skip_notices_and_changed_markup_fails(self):
         from own_reviews import parse_list
-        rows = parse_list(_board([('12', 2, '1331', '2026-12-08', 5)]))
-        self.assertEqual(rows, [dict(id='12', number=2, product_no='1331', product_name='[밀크터치] 테스트 상품 1331', day='2026-12-08', rating=5)])
+        rows = parse_list(_board([('12', 2, '1772', '2026-12-08', 5)]))
+        self.assertEqual(rows, [dict(id='12', number=2, product_no='1772', product_name='[성분에디터] 테스트 상품 1772', day='2026-12-08', rating=5)])
         self.assertEqual(parse_list('<div class="xans-board-listpackage-4"><p class="xans-board-empty-4">없음</p></div>'), [])
         with self.assertRaises(ValueError):
             parse_list('<html>maintenance</html>')
@@ -275,16 +277,16 @@ class OwnReviews(unittest.TestCase):
     def test_only_new_reviews_are_read_and_deleted_ones_leave(self):
         from own_reviews import collect, jsonl
         bodies = {'11': '발색 좋아요', '12': '촉촉해요', '13': '별로예요', '21': '오래가요'}
-        first = self.site([('21', 9000, '1120', '2026-12-09', 5)], {'1331': [('13', 3, '1331', '2026-12-08', 2), ('12', 2, '1331', '2026-12-07', 5), ('11', 1, '1331', '2026-12-01', 4)],
-                                                                   '1357': [('31', 25, '1357', '2026-12-05', 5)]}, {**bodies, '31': '좋아요'})
-        run = collect(self.state, fetch=first, products=['1331', '1357'])
+        first = self.site([('21', 9000, '1120', '2026-12-09', 5)], {'1772': [('13', 3, '1772', '2026-12-08', 2), ('12', 2, '1772', '2026-12-07', 5), ('11', 1, '1772', '2026-12-01', 4)],
+                                                                   '1801': [('31', 25, '1801', '2026-12-05', 5)]}, {**bodies, '31': '좋아요'})
+        run = collect(self.state, fetch=first, products=['1772', '1801'])
         self.assertEqual((run['added'], run['removed'], run['list_errors']), (5, [], 0))
         self.assertEqual(sum('/article/' in c for c in self.calls), 5)
         # Next refresh: review 11 was deleted by its writer; 1357 shows 1 of 25, so nothing there can be judged deleted.
         self.calls.clear()
-        again = self.site([('21', 9000, '1120', '2026-12-09', 5)], {'1331': [('13', 2, '1331', '2026-12-08', 2), ('12', 1, '1331', '2026-12-07', 5)],
-                                                                   '1357': [('32', 26, '1357', '2026-12-09', 5)]}, {**bodies, '32': '좋네요'})
-        run = collect(self.state, fetch=again, products=['1331', '1357'])
+        again = self.site([('21', 9000, '1120', '2026-12-09', 5)], {'1772': [('13', 2, '1772', '2026-12-08', 2), ('12', 1, '1772', '2026-12-07', 5)],
+                                                                   '1801': [('32', 26, '1801', '2026-12-09', 5)]}, {**bodies, '32': '좋네요'})
+        run = collect(self.state, fetch=again, products=['1772', '1801'])
         self.assertEqual((run['added'], run['removed']), (1, ['11']))
         self.assertEqual([c for c in self.calls if '/article/' in c], [__import__('own_reviews').ARTICLE.format('32')])
         kept = jsonl(self.state / 'reviews.jsonl')
@@ -295,14 +297,23 @@ class OwnReviews(unittest.TestCase):
         from own_reviews import collect
         def fetch(url):
             raise OSError('down')
-        run = collect(self.state, fetch=fetch, products=['1331'])
+        run = collect(self.state, fetch=fetch, products=['1772'])
         self.assertEqual((run['list_errors'], run['added'], run['removed']), (2, 0, []))
+
+    def test_unnumbered_list_keeps_reviews_that_scrolled_off(self):
+        from own_reviews import collect, jsonl
+        first = self.site([], {'1772': [('13', None, '1772', '2026-12-08', 2), ('12', None, '1772', '2026-12-07', 5)]}, {'12': 'a', '13': 'b'})
+        collect(self.state, fetch=first, products=['1772'])
+        again = self.site([], {'1772': [('14', None, '1772', '2026-12-09', 5)]}, {'14': 'c'})
+        run = collect(self.state, fetch=again, products=['1772'])
+        self.assertEqual(run['removed'], [])
+        self.assertEqual(sorted(jsonl(self.state / 'reviews.jsonl')), ['12', '13', '14'])
 
     def test_analysis_runs_once_per_review_and_waits_without_a_provider(self):
         from unittest.mock import patch
         from own_reviews import collect, analyse
-        fetch = self.site([], {'1331': [('12', 2, '1331', '2026-12-07', 5), ('13', 1, '1331', '2026-12-08', 2)]}, {'12': '발색 좋아요', '13': '별로예요'})
-        collect(self.state, fetch=fetch, products=['1331'])
+        fetch = self.site([], {'1772': [('12', 2, '1772', '2026-12-07', 5), ('13', 1, '1772', '2026-12-08', 2)]}, {'12': '발색 좋아요', '13': '별로예요'})
+        collect(self.state, fetch=fetch, products=['1772'])
         with patch('own_reviews.shutil.which', return_value=None):
             self.assertEqual(analyse(self.state, 'claude-cli:haiku')['status'], 'NO_PROVIDER')
         self.assertEqual(analyse(self.state, 'off')['status'], 'OFF')
@@ -314,7 +325,7 @@ class OwnReviews(unittest.TestCase):
     def test_summary_counts_without_text_and_flags_go_to_the_local_queue(self):
         import json
         from own_reviews import refresh
-        fetch = self.site([], {'1331': [('12', 2, '1331', '2026-12-07', 5), ('13', 1, '1331', '2026-12-08', 4)]}, {'12': '발색 좋아요', '13': '별로예요'})
+        fetch = self.site([], {'1772': [('12', 2, '1772', '2026-12-07', 5), ('13', 1, '1772', '2026-12-08', 4)]}, {'12': '발색 좋아요', '13': '별로예요'})
         refresh(self.state, provider='claude-cli:haiku', budget=0.1, fetch=fetch, call=self.model)
         summary = json.loads((self.state / 'summary.json').read_text())
         text = json.dumps(summary, ensure_ascii=False)
@@ -322,7 +333,7 @@ class OwnReviews(unittest.TestCase):
         self.assertEqual((summary['kept'], summary['analysed'], summary['review_queue']['n']), (2, 2, 1))
         self.assertEqual(summary['korean_check'], dict(low=0, low_not_positive=0, high=2, high_not_negative=1))
         self.assertIn('별로예요', (self.state / 'queue.csv').read_text(encoding='utf-8-sig'))
-        group = next(g for g in summary['groups'] if g['product_no'] == '1331')
+        group = next(g for g in summary['groups'] if g['product_no'] == '1772')
         self.assertEqual((group['kept'], group['board_total'], group['topics'][0]['label']), (2, 2, '발색·색상'))
 
 
@@ -425,8 +436,8 @@ def _release(base='2026-12-09', before='2026-12-02'):
     for day, later in ((before, False), (base, True)):
         rows += [row(day, 'anua', '359', '세럼·앰플', 20000, 13000 if later else 16000),        # 20% -> 35%: shift
                  row(day, 'anua', '402', '크림', 20000, 15600 if later else 16000),             # 20% -> 22%: no card
-                 row(day, 'milktouch', '1331', '세럼·앰플', 20000, 16000, stock=not later),     # sold out
-                 row(day, 'milktouch', '1357', '크림', 20000, 16000, rating=4.6 if later else 4.8, count=50),  # rating drop
+                 row(day, 'sungboon', '1772', '세럼·앰플', 20000, 16000, stock=not later),     # sold out
+                 row(day, 'sungboon', '1801', '크림', 20000, 16000, rating=4.6 if later else 4.8, count=50),  # rating drop
                  row(day, 'medicube', '1717', '세럼·앰플', 20000, 16000, rating=4.0 if later else 4.8, count=5)]  # too few reviews
     end = date.fromisoformat(base) - timedelta(days=1)
     views = []
@@ -444,9 +455,9 @@ class Briefing(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(); self.state = Path(self.tmp.name)
         self.prompts = []
         self.reviews = {
-            '101': dict(id='101', product_no='1277', product_name='립', day='2026-12-01', rating=2, text='비밀 문장 색이 너무 어두워요'),
-            '102': dict(id='102', product_no='1277', product_name='립', day='2026-11-20', rating=3, text='색이 화면과 달라요'),
-            '103': dict(id='103', product_no='1277', product_name='립', day='2026-09-01', rating=1, text='색이 별로예요'),
+            '101': dict(id='101', product_no='2132', product_name='립', day='2026-12-01', rating=2, text='비밀 문장 색이 너무 어두워요'),
+            '102': dict(id='102', product_no='2132', product_name='립', day='2026-11-20', rating=3, text='색이 화면과 달라요'),
+            '103': dict(id='103', product_no='2132', product_name='립', day='2026-09-01', rating=1, text='색이 별로예요'),
         }
         neg = lambda i: dict(id=i, status='OK', sentiment='부정', aspects=[dict(topic='color', tone='부정', evidence='색')], flags=[])
         self.analysis = {i: neg(i) for i in self.reviews}
@@ -472,8 +483,8 @@ class Briefing(unittest.TestCase):
         base, cards, coverage = detect(_release(), self.reviews, self.analysis)
         self.assertEqual(str(base), '2026-12-09')
         self.assertEqual(sorted(c['id'].split(':', 1)[1] for c in cards), [
-            'complaint:milktouch-1277-color', 'discount_shift:anua-359', 'ingredient_interest:Collagen',
-            'rating_drop:milktouch-1357', 'stock_change:milktouch-1331'])
+            'complaint:sungboon-2132-color', 'discount_shift:anua-359', 'ingredient_interest:Collagen',
+            'rating_drop:sungboon-1801', 'stock_change:sungboon-1772'])
         complaint = next(c for c in cards if c['rule'] == 'complaint')
         self.assertEqual((complaint['facts']['negative_mentions'], complaint['facts']['star_mean_of_negative']), (2, 2.5))
         shift = next(c for c in cards if c['rule'] == 'discount_shift')['facts']
