@@ -1,5 +1,5 @@
-name: anua_live
+name: kbeauty_live
 version: 1.0.0
-profile: anua_live
+profile: kbeauty_live
 model-paths: ["models"]
 test-paths: ["sql_tests"]
